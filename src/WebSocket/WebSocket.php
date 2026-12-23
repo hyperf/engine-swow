@@ -21,7 +21,6 @@ use Swow\Psr7\Message\UpgradeType;
 use Swow\Psr7\Psr7;
 use Swow\Psr7\Server\ServerConnection;
 use Swow\WebSocket\Opcode;
-use Swow\WebSocket\WebSocket as SwowWebSocket;
 
 class WebSocket implements WebSocketInterface
 {
@@ -57,7 +56,7 @@ class WebSocket implements WebSocketInterface
                 $opcode = $frame->getOpcode();
                 switch ($opcode) {
                     case Opcode::PING:
-                        $this->connection->send(SwowWebSocket::PONG_FRAME);
+                        $this->connection->sendWebSocketFrame(Psr7::createWebSocketFrame(Opcode::PONG, ''));
                         break;
                     case Opcode::PONG:
                         break;
