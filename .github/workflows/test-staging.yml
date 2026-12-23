@@ -14,7 +14,7 @@ on:
 
 jobs:
   test:
-    uses: ./.github/workflows/test-swow.yml
+    uses: ./.github/workflows/test-release.yml
     with:
       swow-ref: ${{ inputs.swow_ref || 'develop' }}
 
