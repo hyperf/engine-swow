@@ -27,6 +27,8 @@ class ServerFactory implements ServerFactoryInterface
     {
         $server = new Server($this->logger);
 
-        return $server->bind($name, $port, Socket::BIND_FLAG_REUSEPORT);
+        // libuv rejects SO_REUSEPORT on Windows.
+        $flags = PHP_OS_FAMILY === 'Windows' ? Socket::BIND_FLAG_NONE : Socket::BIND_FLAG_REUSEPORT;
+        return $server->bind($name, $port, $flags);
     }
 }

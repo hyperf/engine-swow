@@ -3,254 +3,163 @@ name: Test with Swow release version
 on:
   push:
   pull_request:
+  workflow_dispatch:
   schedule:
     - cron: '0 3 * * *'
-
-env:
-  SKIP_SWOW_REQUIRED_EXTENSION_CHECK: 1
+  workflow_call:
+    inputs:
+      swow-ref:
+        required: true
+        type: string
 
 jobs:
-  linux-tests:
-    name: Test for PHP ${{ matrix.php-version }} with Swow ${{ matrix.swow-version }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
+  test:
+    name: PHP ${{ matrix.php-version }} ${{ matrix.ts }} with Swow ${{ matrix.swow-ref }} on ${{ matrix.os }}
+    # PHP 8.6 uses VS18. Earlier Windows builds use VS16 or VS17.
+    runs-on: ${{ matrix.os == 'windows' && (matrix.php-version == '8.6' && 'windows-2025-vs2026' || 'windows-2022') || matrix.os }}
     strategy:
-      matrix:
-        os: [ 'ubuntu-latest' ]
-        php-version: [ '8.4', '8.3', '8.2', '8.1' ]
-        swow-version: [ 'v1.6.2' ]
-      max-parallel: 32
       fail-fast: false
-    steps:
-      - name: Checkout self
-        uses: actions/checkout@v2
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
+      matrix:
+        swow-ref: &swow-refs
+          - ${{ inputs.swow-ref || 'v2.2.0' }}
+        php-version: &php-versions [ '8.6', '8.5', '8.4', '8.3', '8.2', '8.1' ]
+        os: [ubuntu-latest, windows]
+        ts: [nts, ts]
+        exclude:
+          - { os: ubuntu-latest, ts: ts }
+    steps: &test-steps
+      - uses: actions/checkout@v6
         with:
-          php-version: ${{ matrix.php-version }}
-          tools: phpize
-          coverage: none
-          extensions: curl,openssl,sockets,pdo
+          persist-credentials: false
       - name: Checkout Swow
-        uses: actions/checkout@v2
+        uses: actions/checkout@v6
         with:
           repository: swow/swow
-          ref: ${{ matrix.swow-version }}
+          ref: ${{ matrix.swow-ref }}
           path: swow
-      - name: Setup extension dependencies
-        run: |
-          sudo apt-get update
-          sudo apt-get install -yqq libcurl4-openssl-dev lcov
-      - name: Build Swow
-        run: |
-          cd swow/ext
-          printf "::group::\033[1mRun phpize\033[0m\n"
-          phpize
-          printf "::group::\033[1mStart configure\033[0m\n"
-          ./configure \
-            --enable-swow-debug \
-            --enable-swow-ssl \
-            --enable-swow-curl
-          printf "::group::\033[1mStart build Swow\033[0m\n"
-          make -j`nproc`
-          printf "::group::\033[1mInstall Swow\033[0m\n"
-          sudo make install-modules
-          printf "::group::\033[1mEnable Swow\033[0m\n"
-          inipath=`php --ini | sed -n 's/^Scan for additional .ini files in: //p'`
-          sudo sh -c "echo extension=swow > ${inipath}/swow.ini"
-          php --ri swow
-      - name: Setup Packages
-        run: |
-          composer update -oW
-          composer require swow/swow:${{ matrix.swow-version}} -W
-      - name: Run Server
-        run: |
-          php examples/http_server.php & disown
-          php examples/tcp_server.php & disown
-          php examples/websocket_server.php & disown
-          php examples/udp_server.php & disown
-          php examples/http_server_v2.php & disown
-      - name: Run Test Cases
-        run: |
-          echo "::group::Start testing"
-          composer test
-  macos-tests:
-    name: Test for PHP ${{ matrix.php-version }} with Swow ${{ matrix.swow-version }} on ${{ matrix.os }}
-    runs-on: ${{ matrix.os }}
-    strategy:
-      matrix:
-        os: [ 'macos-latest' ]
-        php-version: [ '8.4', '8.3', '8.2', '8.1' ]
-        swow-version: [ 'v1.6.2' ]
-      max-parallel: 32
-      fail-fast: false
-    steps:
-      - name: Checkout self
-        uses: actions/checkout@v2
-      - name: Setup extension dependencies
-        run: |
-          brew install pkg-config
-          brew install openssl
-          brew install curl
+          persist-credentials: false
+
       - name: Setup PHP
         uses: shivammathur/setup-php@v2
         with:
           php-version: ${{ matrix.php-version }}
-          tools: phpize
+          tools: ${{ runner.os == 'Windows' && 'composer:v2' || 'composer:v2,phpize' }}
           coverage: none
           extensions: curl,openssl,sockets,pdo
-      - name: Checkout Swow
-        uses: actions/checkout@v2
-        with:
-          repository: swow/swow
-          ref: ${{ matrix.swow-version }}
-          path: swow
-      - name: Detect dependencies path from php-config
-        run: |
-          echo "OPENSSL_ROOT_DIR=$(php .github/workflows/detect-deps.php openssl)" >> $GITHUB_ENV
-          echo "CURL_ROOT_DIR=$(php .github/workflows/detect-deps.php curl)" >> $GITHUB_ENV
-      - name: Build Swow
-        run: |
-          cd swow/ext
-          printf "::group::\033[1mRun phpize\033[0m\n"
-          phpize
-          printf "::group::\033[1mStart configure\033[0m\n"
-          ./configure \
-            --enable-swow-debug \
-            --enable-swow-ssl=${{ env.OPENSSL_ROOT_DIR }} \
-            --enable-swow-curl=${{ env.CURL_ROOT_DIR }} 
-          printf "::group::\033[1mStart build Swow\033[0m\n"
-          make -j`sysctl -n hw.logicalcpu`
-          printf "::group::\033[1mInstall Swow\033[0m\n"
-          make install-modules
-          printf "::group::\033[1mEnable Swow\033[0m\n"
-          inipath=`php --ini | sed -n 's/^Scan for additional .ini files in: //p'`
-          sudo sh -c "echo extension=swow > ${inipath}/swow.ini"
-          php --ri swow
-      - name: Setup Packages
-        run: |
-          composer update -oW
-          composer require swow/swow:${{ matrix.swow-version}}
-      - name: Run Server
-        run: |
-          php examples/http_server.php & disown
-          php examples/tcp_server.php & disown
-          php examples/websocket_server.php & disown
-          php examples/udp_server.php & disown
-          php examples/http_server_v2.php & disown
-      - name: Run Test Cases
-        run: |
-          echo "::group::Start testing"
-          composer test
-  windows-tests:
-    name: Test for PHP ${{ matrix.php-version }} ${{ matrix.ts }} with Swow ${{ matrix.swow-version }} on ${{ matrix.os }}
-    runs-on: "${{ matrix.os }}"
-    strategy:
-      matrix:
-        os: [ 'windows-2019' ]
-        php-version: [ '8.4', '8.3', '8.2', '8.1' ]
-        swow-version: [ 'v1.6.2' ]
-        ts: [ 'nts', 'ts' ]
-      max-parallel: 32
-      fail-fast: false
-    env:
-      tools_path: C:\tools\phpdev
-    steps:
-      - name: Checkout self
-        uses: actions/checkout@v2
-      - name: Setup PHP
-        uses: shivammathur/setup-php@v2
-        with:
-          php-version: ${{ matrix.php-version }}
-          coverage: none
-          extensions: curl,openssl
         env:
           phpts: ${{ matrix.ts }}
-      - name: Checkout Swow
-        uses: actions/checkout@v2
-        with:
-          repository: swow/swow
-          ref: ${{ matrix.swow-version }}
-          path: swow
-      - name: Prepare caches
-        id: cacheprepare
-        working-directory: swow
-        env:
-          UNIX_COLOR: 1
+
+      - name: Install PHP dependencies from the same Swow checkout as the extension
+        shell: bash
         run: |
-          . "./.github/workflows/winext/utils.ps1" -ToolName "cacheprepare" -MaxTry 3
-          $os = "${{ matrix.os }}"
-          if($os.Equals("windows-latest") -Or $os.Equals("windows-2019")){
-            $PhpVCVer = "VS16"
-          }elseif($os.Equals("windows-2016")){
-            $PhpVCVer = "VC15"
+          composer config repositories.swow "$(php -r '
+              require "swow/lib/swow-library/src/Library.php";
+              echo json_encode([
+                  "type" => "path",
+                  "url" => "./swow",
+                  "options" => ["versions" => ["swow/swow" => Swow\Library::VERSION]],
+              ]);
+          ')"
+          composer update --no-interaction --optimize-autoloader
+
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -yqq libcurl4-openssl-dev libssl-dev
+
+      - name: Locate PHP's OpenSSL and curl on macOS
+        if: runner.os == 'macOS'
+        run: |
+          ssl=$(php .github/workflows/detect-deps.php openssl)
+          curl=$(php .github/workflows/detect-deps.php curl)
+          {
+            echo "CFLAGS=-I$ssl/include -I$curl/include"
+            echo "CPPFLAGS=-I$ssl/include -I$curl/include"
+            echo "LDFLAGS=-L$ssl/lib -L$curl/lib"
+            echo "PKG_CONFIG_PATH=$ssl/lib/pkgconfig:$curl/lib/pkgconfig"
+          } >> "$GITHUB_ENV"
+
+      - name: Build Swow on Linux and macOS
+        if: runner.os != 'Windows'
+        working-directory: swow/ext
+        run: |
+          # PHP 8.1 exposes these socket modes at runtime but omits them from php_sockets.h.
+          if [ "$(php-config --vernum)" -lt 80200 ]; then
+            modes=$(php -r 'printf("-DPHP_BINARY_READ=%d -DPHP_NORMAL_READ=%d", PHP_BINARY_READ, PHP_NORMAL_READ);')
+            export CPPFLAGS="${CPPFLAGS:-} $modes"
+          fi
+          phpize
+          ./configure --enable-swow-debug --enable-swow-ssl --enable-swow-curl
+          if [ "$RUNNER_OS" = macOS ]; then
+            make -j"$(sysctl -n hw.logicalcpu)"
+            make install-modules EXTENSION_DIR="$(php -r 'echo ini_get("extension_dir");')"
+          else
+            make -j"$(nproc)"
+            sudo make install-modules
+          fi
+
+      - name: Set up the VS16 compiler for PHP 8.1-8.3
+        if: runner.os == 'Windows' && matrix.php-version < '8.4'
+        shell: pwsh
+        run: |
+          $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+          if (& $vswhere -latest -products '*' -find 'VC\Tools\MSVC\14.29.*\bin\Hostx64\x64\cl.exe') {
+            'SWOW_WINDOWS_TOOLSET=14.29' >> $env:GITHUB_ENV
+          } else {
+            Invoke-WebRequest https://aka.ms/vs/16/release/vs_buildtools.exe -OutFile vs_buildtools.exe
+            $installer = Start-Process .\vs_buildtools.exe -Wait -PassThru -ArgumentList @(
+              '--quiet', '--wait', '--norestart', '--config', 'swow\.github\workflows\winext\.vsconfig'
+            )
+            if ($installer.ExitCode -ne 0) { exit $installer.ExitCode }
           }
-          function phpsdkver{
-            $headers = @{
-              "accept"="application/vnd.github.v3+json";
-              "content-type"="application/json";
-              "authorization"="Bearer ${{ secrets.GITHUB_TOKEN }}";
-            }
-            $info = fetchjson -Uri "https://api.github.com/repos/microsoft/php-sdk-binary-tools/git/ref/heads/master" -Headers $headers
-            if(!$info){
-              warn "Cannot fetch php-sdk-binary-tools info from api.github.com"
-            }else{
-              $ver = $info."object"."sha"
-              Write-Host "::set-output name=phpsdkver::$ver"
-            }
-          }
-          info "Using $PhpVCVer"
-          $ret = 1
-          phpsdkver
-          ./.github/workflows/winext/devpack.ps1 `
-            -PhpVer ${{ matrix.php-version }} `
-            -PhpArch x64 `
-            -PhpVCVer $PhpVCVer `
-            -PhpTs ${{ matrix.ts == 'ts' && '1' || '0' }} `
-            -DryRun 1 &&
-          ./.github/workflows/winext/deps.ps1 `
-            openssl,libcurl,libssh2,zlib,nghttp2 `
-            -DryRun 1 &&
-          ($ret = 0 | Out-Null)
-          exit $ret
-      - name: Cache build environments
-        uses: actions/cache@v2
-        with:
-          path: |
-            ${{ env.tools_path }}\php-sdk-binary-tools
-            ${{ env.tools_path }}\deps\*.zip
-            ${{ env.tools_path }}\*.zip
-          key: win-v2-${{ matrix.ts }}-${{ steps.cacheprepare.outputs.devpackver }}-${{ steps.cacheprepare.outputs.downloadeddeps }}-${{ steps.cacheprepare.outputs.phpsdkver }}
-      - name: Build Swow extension
+
+      - name: Build Swow on Windows
+        if: runner.os == 'Windows'
         uses: ./swow/.github/workflows/winext
         with:
           ext-path: ./swow/ext
-          tools-path: ${{ env.tools_path }}
+          tools-path: C:\tools\phpdev
           conf-args: --enable-swow-debug --enable-swow-ssl --enable-swow-curl
           ext-name: swow
-          deps: openssl,libcurl,libssh2,zlib,nghttp2
-          fix-pickle: 1
-      # we donot enable swow by default in ^
-      - name: Setup Packages
+          deps: openssl,libcurl,libssh2,zlib,nghttp2${{ matrix.php-version >= '8.2' && ',brotli,libzstd' || '' }}
+
+      - name: Verify Swow extension and library versions
+        shell: bash
         run: |
-          composer install -o
-          composer require swow/swow:${{ matrix.swow-version}}
-      - name: Run Server
-        shell: powershell
+          php -dextension=swow --ri swow
+          php -dextension=swow -r '
+              require "vendor/autoload.php";
+              printf("Swow extension %s, library %s\n", Swow\Extension::VERSION, Swow\Library::VERSION);
+              exit(Swow\Extension::VERSION === Swow\Library::VERSION ? 0 : 1);
+          '
+
+      - name: Start servers on Linux and macOS
+        if: runner.os != 'Windows'
         run: |
-          # add firewall rule
-          New-NetFirewallRule -DisplayName "allowtests" -Direction Inbound -Action Allow -Protocol TCP -LocalPort 9500-9510
-          # netsh advfirewall firewall add rule name="allowtests" dir=in action=allow protocol=TCP localport=9500-9510
-          # use php-win to avoid it get killed when conhost exit
-          Start-Process "php-win.exe" -ArgumentList "-dextension=swow examples/http_server.php" -PassThru
-          Start-Process "php-win.exe" -ArgumentList "-dextension=swow examples/tcp_server.php" -PassThru
-          Start-Process "php-win.exe" -ArgumentList "-dextension=swow examples/websocket_server.php" -PassThru
-          Start-Process "php-win.exe" -ArgumentList "-dextension=swow examples/udp_server.php" -PassThru
-          Start-Process "php-win.exe" -ArgumentList "-dextension=swow examples/http_server_v2.php" -PassThru
-      - name: Run Test Cases
-        shell: powershell
+          for server in http_server tcp_server websocket_server udp_server http_server_v2; do
+            php -dextension=swow "examples/$server.php" &
+          done
+
+      - name: Start servers on Windows
+        if: runner.os == 'Windows'
+        shell: pwsh
         run: |
-          Write-Host "::group::Start testing"
-          & composer s-test
-          if( 0 -Ne $LastExitCode){
-            exit 1
+          foreach ($server in 'http_server', 'tcp_server', 'websocket_server', 'udp_server', 'http_server_v2') {
+            Start-Process php-win.exe -ArgumentList "-dextension=swow examples/$server.php"
           }
+
+      - name: Run test cases
+        run: composer s-test
+
+  test-macos:
+    # Keep macOS opt-in while hosted ARM64 runner capacity is limited.
+    if: vars.SWOW_TEST_MACOS == 'true'
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        swow-ref: *swow-refs
+        php-version: *php-versions
+        ts: [nts]
+    steps: *test-steps

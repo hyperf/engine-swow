@@ -13,28 +13,31 @@ if (PHP_OS_FAMILY !== 'Darwin') {
     echo 'This script is only for macOS for now';
     exit(1);
 }
-if (empty($argv[1])) {
-    echo 'No argument provided';
-    exit(1);
-}
-$getFullPath = static function (string $name): string {
-    preg_match("/--ldflags[^\\[]+\\[.+-L(.+{$name}.*?)\\/?([^\\/]+)?\\/lib/", shell_exec('php-config'), $matches);
-    $fullPath = sprintf('%s%s%s', $prefixPath = $matches[1], isset($matches[2]) ? '/' : '', $matches[2] ?? '');
-    if (! is_dir($fullPath)) {
-        $fullPath = sprintf('%s/%s', $prefixPath, trim(explode("\n", shell_exec("ls {$matches[1]}"))[0]));
-    }
-    return $fullPath;
+
+$library = match ($argv[1] ?? '') {
+    'openssl' => 'ssl',
+    'curl' => 'curl',
+    'libpq' => 'pq',
+    default => throw new InvalidArgumentException('Expected openssl, curl or libpq'),
 };
-if ($argv[1] === 'openssl') {
-    // maybe: /usr/local/Cellar/openssl@1.1/1.1.1s
-    echo $getFullPath('openssl');
-} elseif ($argv[1] === 'curl') {
-    // maybe: /usr/local/Cellar/curl/7.87.0
-    echo $getFullPath('curl');
-} elseif ($argv[1] === 'libpq') {
-    // maybe: /usr/local/opt/libpq
-    echo $getFullPath('libpq');
-} else {
-    echo "Unknown argument: {$argv[1]}";
-    exit(1);
+
+// Homebrew upgrades can leave stale Cellar paths in php-config --ldflags.
+// Match the libraries actually loaded by PHP or its shared extensions.
+$extension = $library === 'pq' ? 'pdo_pgsql' : $argv[1];
+$extensionDir = trim((string) shell_exec('php-config --extension-dir'));
+foreach ([PHP_BINARY, "{$extensionDir}/{$extension}.so"] as $binary) {
+    if (! is_file($binary)) {
+        continue;
+    }
+    $links = (string) shell_exec('otool -L ' . escapeshellarg($binary));
+    if (! preg_match("~^\\s*(\\S+/lib{$library}(?:\\.\\d+)*\\.dylib)\\s~m", $links, $matches)) {
+        continue;
+    }
+    $file = str_replace('@loader_path', dirname($binary), $matches[1]);
+    $prefix = realpath(dirname($file, 2));
+    if ($prefix && is_file($file) && is_dir("{$prefix}/include") && is_dir("{$prefix}/lib/pkgconfig")) {
+        echo $prefix;
+        exit(0);
+    }
 }
+throw new RuntimeException("Cannot locate PHP's lib{$library} development files");

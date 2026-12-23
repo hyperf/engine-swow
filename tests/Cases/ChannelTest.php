@@ -176,7 +176,8 @@ class ChannelTest extends AbstractTestCase
         $chan = new Channel(1);
         $chan->push($obj);
 
-        $this->assertSame(spl_object_id($obj), spl_object_id($assert = $chan->pop()));
-        $this->assertSame(spl_object_hash($obj), spl_object_hash($assert));
+        $received = $chan->pop();
+        $this->assertSame($obj, $received);
+        $this->assertSame(spl_object_id($obj), spl_object_id($received));
     }
 }
